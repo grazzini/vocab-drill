@@ -413,6 +413,17 @@ main:has(.choices) { --ans: auto; }
   .stats { width: min(680px, 100%); }
   .list { width: min(860px, 100%); }
 }
+/* Recall: the English sits in the middle of its space rather than down by the answer, and the answer zone
+   grows to hold the word (a size down from a front word) and its reading. */
+main.recall { --ans: clamp(7rem, 32vh, 18rem); }
+main.recall > .pane { justify-content: safe center; padding-bottom: 0; }
+main.recall .answer .hero, body.zen main.recall .answer .hero:not(.en):not(.sentence):not(.long) {
+  font-size: min(clamp(3rem, 11vw, 6.5rem), var(--fit5), 13vh); }
+main.recall .answer .hero.long { font-size: min(clamp(2.2rem, 6vw, 3.4rem), 9vh); }
+@media (orientation: landscape) and (max-height: 540px) {
+  main.recall .answer .hero, body.zen main.recall .answer .hero:not(.en):not(.sentence):not(.long) { font-size: min(clamp(2.6rem, 8vw, 5rem), 24vh); }
+  main.recall .answer .hero.long { font-size: min(4vw, 14vh); }
+}
 
 /* ---------- three places (Today, Words, Memory) and a bare session ---------- */
 #dock { position: fixed; inset: auto 0 0 0; z-index: 2; display: flex; justify-content: flex-end; align-items: center;
@@ -564,7 +575,7 @@ const STAGES = [
 /* Typing is a practice format only, never a day of the week or a review, so it sits outside STAGES. */
 const RECALL = 5, TYPE = STAGES.length, FORMAT_OF = [...STAGES, { kind: "type", label: "Production · type" }];
 /* Two ladders, easiest first: pulling down for an easier format stays on the card's own ladder. */
-const LADDERS = [[0, 1, 2, 3], [4, RECALL, TYPE]];
+const LADDERS = [[2, 0, 1, 3], [4, RECALL, TYPE]];
 const ladderOf = stage => LADDERS.find(l => l.includes(stage));
 
 /* ---------- data ---------- */
@@ -1563,8 +1574,8 @@ function action(text, key, handler, keyName) {
 const inPractice = () => location.hash === "#practice" && !!S.practice;
 const session = () => sessionMode === "practice" ? S.practice : sessionMode === "srs" ? S.srsDay : S.day;
 /* Which stage shows a queue item: a review card's own format, else the session's stage. */
-/* Two ladders of formats, easiest to hardest. Recognition: 0 sentence with furigana, 1 sentence, 2 word
-   with furigana, 3 word. Production: 4 choose, 5 recall (self-judged), TYPE (practice only). A card
+/* Two ladders of formats, easiest to hardest. Recognition: 2 word with furigana, 0 sentence with
+   furigana, 1 sentence, 3 word. Production: 4 choose, 5 recall (self-judged), TYPE (practice only). A card
    starts on a rung and swipes down to easier ones on its own ladder; the answer is below the last.
    Week stages start on the day's stage; reviews by how likely the word is remembered (or at random):
    sure words are asked as production, the rest as recognition, and the surer, the harder the rung. */
@@ -1592,9 +1603,9 @@ function ladderRail() {
 }
 function startStage(d, item) {
   if (splitKey(item).card === null) return d.stage;
-  if (S.formatPick === "random") return [1, 2, 3, 4, RECALL][Math.floor(Math.random() * 5)];
+  if (S.formatPick === "random") return [0, 1, 3, 4, RECALL][Math.floor(Math.random() * 5)];
   const r = recallOf(item);
-  return r === null ? 3 : r >= 0.92 ? RECALL : r >= 0.85 ? 4 : r >= 0.75 ? 3 : r >= 0.6 ? 2 : 1;
+  return r === null ? 3 : r >= 0.92 ? RECALL : r >= 0.85 ? 4 : r >= 0.75 ? 3 : r >= 0.6 ? 1 : 0;
 }
 function itemStage(d, item) {
   if (!rung || rung.item !== item || rung.d !== d) { const stage = startStage(d, item); rung = { item, d, stage, start: stage, steps: 0, capped: false }; }
@@ -1833,7 +1844,7 @@ function renderRecall(w, note, key) {
     else return false;
   };
   showFront();
-  app.append(card(front, answer, buttons, el("div", { class: "note" }, note), "rec"));
+  app.append(card(front, answer, buttons, el("div", { class: "note" }, note), "rec recall"));
 }
 function distractors(w) {
   const taken = new Set([w.capsule, ...w.forms]);
