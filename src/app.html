@@ -413,16 +413,17 @@ main:has(.choices) { --ans: auto; }
   .stats { width: min(680px, 100%); }
   .list { width: min(860px, 100%); }
 }
-/* Recall: the English sits in the middle of its space rather than down by the answer, and the answer zone
-   grows to hold the word (a size down from a front word) and its reading. */
-main.recall { --ans: clamp(7rem, 32vh, 18rem); }
+/* Recall: the English sits in the middle of its space rather than down by the answer, and the answer
+   (word and reading) is sized to fit the usual answer zone, so the English keeps its room. */
 main.recall > .pane { justify-content: safe center; padding-bottom: 0; }
+main.recall > .answer { padding-top: min(14px, 1.5vh); }
 main.recall .answer .hero, body.zen main.recall .answer .hero:not(.en):not(.sentence):not(.long) {
-  font-size: min(clamp(3rem, 11vw, 6.5rem), var(--fit5), 13vh); }
-main.recall .answer .hero.long { font-size: min(clamp(2.2rem, 6vw, 3.4rem), 9vh); }
+  font-size: min(clamp(2.4rem, 8vw, 4rem), var(--fit5), 7vh); line-height: 1.25; }
+main.recall .answer .hero.long { font-size: min(clamp(1.8rem, 5vw, 2.8rem), 5vh); }
+main.recall .answer .reading { font-size: min(1.5rem, 3.2vh); }
 @media (orientation: landscape) and (max-height: 540px) {
-  main.recall .answer .hero, body.zen main.recall .answer .hero:not(.en):not(.sentence):not(.long) { font-size: min(clamp(2.6rem, 8vw, 5rem), 24vh); }
-  main.recall .answer .hero.long { font-size: min(4vw, 14vh); }
+  main.recall .answer .hero, body.zen main.recall .answer .hero:not(.en):not(.sentence):not(.long) { font-size: min(clamp(2.2rem, 6vw, 3.6rem), 16vh); }
+  main.recall .answer .hero.long { font-size: min(3.4vw, 11vh); }
 }
 
 /* ---------- three places (Today, Words, Memory) and a bare session ---------- */
@@ -572,10 +573,13 @@ const STAGES = [
   { kind: "choice", label: "Production · choose" },
   { kind: "recall", label: "Production · recall" },   /* self-judged: the English, say it, show, grade */
 ];
-/* Typing is a practice format only, never a day of the week or a review, so it sits outside STAGES. */
-const RECALL = 5, TYPE = STAGES.length, FORMAT_OF = [...STAGES, { kind: "type", label: "Production · type" }];
+/* Formats that are no day of the week sit outside STAGES: typing (practice only), and choosing with
+   furigana, the bottom of the production ladder. */
+const RECALL = 5, TYPE = STAGES.length, CHOOSE_FURIGANA = TYPE + 1;
+const FORMAT_OF = [...STAGES, { kind: "type", label: "Production · type" },
+  { kind: "choice", furigana: true, label: "Production · choose · furigana" }];
 /* Two ladders, easiest first: pulling down for an easier format stays on the card's own ladder. */
-const LADDERS = [[2, 0, 1, 3], [4, RECALL, TYPE]];
+const LADDERS = [[2, 0, 1, 3], [CHOOSE_FURIGANA, 4, RECALL, TYPE]];
 const ladderOf = stage => LADDERS.find(l => l.includes(stage));
 
 /* ---------- data ---------- */
@@ -1575,12 +1579,13 @@ const inPractice = () => location.hash === "#practice" && !!S.practice;
 const session = () => sessionMode === "practice" ? S.practice : sessionMode === "srs" ? S.srsDay : S.day;
 /* Which stage shows a queue item: a review card's own format, else the session's stage. */
 /* Two ladders of formats, easiest to hardest. Recognition: 2 word with furigana, 0 sentence with
-   furigana, 1 sentence, 3 word. Production: 4 choose, 5 recall (self-judged), TYPE (practice only). A card
+   furigana, 1 sentence, 3 word. Production: choose with furigana, 4 choose, 5 recall (self-judged),
+   TYPE (practice only). A card
    starts on a rung and swipes down to easier ones on its own ladder; the answer is below the last.
    Week stages start on the day's stage; reviews by how likely the word is remembered (or at random):
    sure words are asked as production, the rest as recognition, and the surer, the harder the rung. */
 let rung = null;   /* { item, d, stage, start, steps, capped } for the card on screen */
-const RUNG_NAMES = ["the sentence with furigana", "the sentence", "the word with furigana", "the word", "choose from four", "recall it", "type it"];
+const RUNG_NAMES = ["the sentence with furigana", "the sentence", "the word with furigana", "the word", "choose from four", "recall it", "type it", "choose with furigana"];
 /* The rung below this one on its ladder, or null at the bottom. */
 function easierStage(stage) {
   const l = ladderOf(stage), i = l.indexOf(stage);
@@ -1704,7 +1709,7 @@ function renderCardOnly() {
   if (sessionMode !== "practice") document.getElementById("label").textContent = (srs ? "SRS review · " : "") + stage.label;
   if (stage.kind === "id") renderRecognition(w, stage, note, S.srs[w.id] ? wordKey(w.id) : null);
   else if (stage.kind === "recall") renderRecall(w, note, S.srs[w.id] ? wordKey(w.id) : null);
-  else if (stage.kind === "choice") renderChoice(w, note);
+  else if (stage.kind === "choice") renderChoice(w, note, stage.furigana);
   else renderType(w, note);
 }
 function renderRecognition(w, stage, note, key) {
@@ -1859,7 +1864,7 @@ function distractors(w) {
   }
   return picks;
 }
-function renderChoice(w, note) {
+function renderChoice(w, note, furigana) {
   const options = shuffle([w, ...distractors(w)]);
   const buttons = el("div", { class: "actions hotkeys gestures" });
   let settled = false;
@@ -1881,7 +1886,7 @@ function renderChoice(w, note) {
     announce();
   };
   const grid = el("div", { class: "choices", lang: "ja" }, options.map(o => {
-    const node = el("button", { class: "choice", onclick: () => pick(o, node) }, o.word);
+    const node = el("button", { class: "choice", onclick: () => pick(o, node) }, furigana ? withFurigana(o.word, o.sound, t => t) : o.word);
     return node;
   }));
   const info = el("div", { class: "note" }, note);
