@@ -545,7 +545,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <div class="line"><span>Read answers aloud</span><span><button id="voiceBtn"></button> · <button id="speakerBtn" title="AivisSpeech voice (v)" hidden></button> <button id="speedBtnTts" title="Speech speed (- slower, = faster, click to reset)"></button></span></div>
   <div class="line"><span>Buttons on cards</span><button id="zenBtn"></button></div>
   <div class="line"><span>Theme</span><button id="themeBtn"></button></div>
-  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">cc200f6</span></div>
+  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">4af1adc</span></div>
 </dialog>
 <div id="explain" hidden></div>
 
@@ -559,8 +559,13 @@ const STAGES = [
   { kind: "id", furigana: true, context: false, label: "Recognition · furigana" },
   { kind: "id", furigana: false, context: false, label: "Recognition" },
   { kind: "choice", label: "Production · choose" },
-  { kind: "type", label: "Production · type" },
+  { kind: "recall", label: "Production · recall" },   /* self-judged: the English, say it, show, grade */
 ];
+/* Typing is a practice format only, never a day of the week or a review, so it sits outside STAGES. */
+const RECALL = 5, TYPE = STAGES.length, FORMAT_OF = [...STAGES, { kind: "type", label: "Production · type" }];
+/* Two ladders, easiest first: pulling down for an easier format stays on the card's own ladder. */
+const LADDERS = [[0, 1, 2, 3], [4, RECALL, TYPE]];
+const ladderOf = stage => LADDERS.find(l => l.includes(stage));
 
 /* ---------- data ---------- */
 const WORDS = JSON.parse(document.getElementById("words").textContent).map(
@@ -1558,38 +1563,47 @@ function action(text, key, handler, keyName) {
 const inPractice = () => location.hash === "#practice" && !!S.practice;
 const session = () => sessionMode === "practice" ? S.practice : sessionMode === "srs" ? S.srsDay : S.day;
 /* Which stage shows a queue item: a review card's own format, else the session's stage. */
-/* The formats, easiest to hardest, are the stages: 0 sentence with furigana, 1 sentence, 2 word with
-   furigana, 3 word, 4 choose, 5 type. A card starts on a rung and swipes down to easier ones; the answer
-   is below the last. Week stages start on the day's stage; reviews by how likely the word is remembered
-   (or at random): the surer it is, the harder the format. */
+/* Two ladders of formats, easiest to hardest. Recognition: 0 sentence with furigana, 1 sentence, 2 word
+   with furigana, 3 word. Production: 4 choose, 5 recall (self-judged), TYPE (practice only). A card
+   starts on a rung and swipes down to easier ones on its own ladder; the answer is below the last.
+   Week stages start on the day's stage; reviews by how likely the word is remembered (or at random):
+   sure words are asked as production, the rest as recognition, and the surer, the harder the rung. */
 let rung = null;   /* { item, d, stage, start, steps, capped } for the card on screen */
-const RUNG_NAMES = ["the sentence with furigana", "the sentence", "the word with furigana", "the word", "choose from four", "type it"];
+const RUNG_NAMES = ["the sentence with furigana", "the sentence", "the word with furigana", "the word", "choose from four", "recall it", "type it"];
+/* The rung below this one on its ladder, or null at the bottom. */
+function easierStage(stage) {
+  const l = ladderOf(stage), i = l.indexOf(stage);
+  return i > 0 ? l[i - 1] : null;
+}
 /* What pulling the prompt down would do, for the pull label: an easier rung, or the answer under the last. */
 function pullTarget(revealAtBottom) {
   if (!rung) return null;
-  if (rung.stage === 0) return revealAtBottom ? { cap: "Release to see", name: "the answer", why: "" } : null;
-  const next = rung.stage - 1, caps = next <= 1 && rung.start > 1;
+  const next = easierStage(rung.stage);
+  if (next === null) return revealAtBottom ? { cap: "Release to see", name: "the answer", why: "" } : null;
+  const caps = next <= 1 && rung.start > 1;
   return { cap: "Release for an easier format", name: RUNG_NAMES[next],
     why: rung.capped || caps ? "Got it will then count as Hard" : "Your grade stays as you give it" };
 }
 function ladderRail() {
   if (!rung) return null;
-  return el("div", { class: "rail", ariaHidden: "true" }, [5, 4, 3, 2, 1, 0].map(n =>
-    el("i", { class: n === rung.stage ? "now" : n === rung.stage - 1 ? "next" : n > rung.stage ? "done" : "" })));
+  const l = ladderOf(rung.stage), at = l.indexOf(rung.stage);
+  return el("div", { class: "rail", ariaHidden: "true" }, l.map((n, i) =>
+    el("i", { class: i === at ? "now" : i === at - 1 ? "next" : i > at ? "done" : "" })).reverse());
 }
 function startStage(d, item) {
   if (splitKey(item).card === null) return d.stage;
-  if (S.formatPick === "random") return 1 + Math.floor(Math.random() * 5);
+  if (S.formatPick === "random") return [1, 2, 3, 4, RECALL][Math.floor(Math.random() * 5)];
   const r = recallOf(item);
-  return r === null ? 3 : r >= 0.92 ? 5 : r >= 0.85 ? 4 : r >= 0.75 ? 3 : r >= 0.6 ? 2 : 1;
+  return r === null ? 3 : r >= 0.92 ? RECALL : r >= 0.85 ? 4 : r >= 0.75 ? 3 : r >= 0.6 ? 2 : 1;
 }
 function itemStage(d, item) {
   if (!rung || rung.item !== item || rung.d !== d) { const stage = startStage(d, item); rung = { item, d, stage, start: stage, steps: 0, capped: false }; }
   return rung.stage;
 }
 function stepDown() {
-  if (!rung || rung.stage === 0) return false;
-  rung.stage--;
+  const next = rung && easierStage(rung.stage);
+  if (next === null || next === undefined) return false;
+  rung.stage = next;
   rung.steps++;
   /* Furigana or choosing don't lower the grade; needing the example sentence does (unless the card began there). */
   if (rung.stage <= 1 && rung.start > 1) rung.capped = true;
@@ -1665,7 +1679,7 @@ function renderCard() {
   if (rail && app.querySelector("main")) app.append(rail);
 }
 function renderCardOnly() {
-  const d = session(), item = d.queue[0], stage = STAGES[itemStage(d, item)], w = BY_ID.get(splitKey(item).id);
+  const d = session(), item = d.queue[0], stage = FORMAT_OF[itemStage(d, item)], w = BY_ID.get(splitKey(item).id);
   if (!w) { d.queue.shift(); save(); return render(); }
   prefetch(stage);
   if (!stage.context && d.queue[1]) warmStrokes(BY_ID.get(splitKey(d.queue[1]).id));
@@ -1678,6 +1692,7 @@ function renderCardOnly() {
     rung.capped ? "with the sentence, Got it counts as Hard" : rung.steps ? "easier format" : ""].filter(Boolean).join(" · ");
   if (sessionMode !== "practice") document.getElementById("label").textContent = (srs ? "SRS review · " : "") + stage.label;
   if (stage.kind === "id") renderRecognition(w, stage, note, S.srs[w.id] ? wordKey(w.id) : null);
+  else if (stage.kind === "recall") renderRecall(w, note, S.srs[w.id] ? wordKey(w.id) : null);
   else if (stage.kind === "choice") renderChoice(w, note);
   else renderType(w, note);
 }
@@ -1699,7 +1714,7 @@ function renderRecognition(w, stage, note, key) {
      more than 160px, so it's no reach on a tablet). Missed and Hard stay buttons. */
   const EASY_AT = Math.min(160, innerWidth * 0.3);
   const strength = dx => -dx < EASY_AT ? 3 : 4;
-  const easier = () => shown ? null : rung && rung.stage > 0 ? stepDown() : reveal();
+  const easier = () => shown ? null : rung && easierStage(rung.stage) !== null ? stepDown() : reveal();
   const gestures = touch = { left: dx => grade(w, dx ? strength(dx) : 3), right: goBack, down: easier, up: () => conceal(),
     tap: () => shown ? speak() : reveal(), pull: () => shown ? null : pullTarget(true),
     strength: dx => { const g = rung && rung.capped ? 2 : strength(dx), n = key && nextInterval(key, g); return { g, next: n ? "next in " + inDays(n) : "" }; } };
@@ -1710,7 +1725,7 @@ function renderRecognition(w, stage, note, key) {
     action("hard", "2", () => grade(w, 2)), el("span", { class: "dot" }, "·"), easy)), el("span")];
   const showFront = () => {
     buttons.replaceChildren(action("Show", " ", reveal, "space"), action("Got it", "j", () => grade(w, 3)),
-      rung && rung.stage > 0 ? stay(action("easier", "↓", stepDown)) : el("span"));
+      rung && easierStage(rung.stage) !== null ? stay(action("easier", "↓", stepDown)) : el("span"));
     if (aux) { info.before(aux); gestures.word = cheat; }   /* tapping the key word peeks at its furigana */
   };
   const reveal = () => {
@@ -1768,6 +1783,58 @@ function renderRecognition(w, stage, note, key) {
     });
   }
 }
+/* Production, judged by you: the English, then say the Japanese to yourself, show it and grade it. Same
+   buttons and gestures as recognition; pulling down before showing steps to choosing from four. */
+function renderRecall(w, note, key) {
+  const front = el("div", { class: "hero en" }, w.gloss);
+  const answer = el("div", { class: "answer" });
+  const buttons = el("div", { class: "actions hotkeys slots gestures" });
+  let shown = false;
+  const EASY_AT = Math.min(160, innerWidth * 0.3);
+  const strength = dx => -dx < EASY_AT ? 3 : 4;
+  const canStep = () => !!rung && easierStage(rung.stage) !== null;
+  const easier = () => shown ? null : canStep() ? stepDown() : reveal();
+  touch = { left: dx => grade(w, dx ? strength(dx) : 3), right: goBack, down: easier, up: () => conceal(),
+    tap: () => shown ? speak() : reveal(), pull: () => shown ? null : pullTarget(true),
+    strength: dx => { const g = strength(dx), n = key && nextInterval(key, g); return { g, next: n ? "next in " + inDays(n) : "" }; } };
+  const easy = action("easy", "4", () => grade(w, 4));
+  easy.classList.add("easy");
+  const extra = () => [el("span"), stay(el("div", { class: "grades" },
+    action("hard", "2", () => grade(w, 2)), el("span", { class: "dot" }, "·"), easy)), el("span")];
+  const showFront = () => buttons.replaceChildren(action("Show", " ", reveal, "space"), action("Got it", "j", () => grade(w, 3)),
+    canStep() ? stay(action("easier", "↓", stepDown)) : el("span"));
+  const reveal = () => {
+    if (shown) return;
+    shown = true;
+    lookup = w;
+    const hero = el("div", { class: heroClass(w.word), lang: "ja" }, linkedWord(w, true));
+    answer.replaceChildren(hero, w.kana !== w.word ? el("div", { class: "reading" }, w.kana) : "");
+    showStrokes(hero);
+    buttons.replaceChildren(
+      action("Repeat", "r", speak),
+      action("Got it", "j", () => grade(w, 3)),
+      stay(action("Missed", "k", () => grade(w, 1))),
+      ...extra());
+    announce();
+  };
+  const conceal = () => {
+    if (!shown) return;
+    shown = false;
+    answer.replaceChildren();
+    showFront();
+  };
+  keys = e => {
+    if (e.key === " " || e.key === "Enter") reveal();
+    else if (e.key === "j") grade(w, 3);
+    else if (shown && e.key === "k") grade(w, 1);
+    else if (/^[1-4]$/.test(e.key) && (shown || e.key !== "1")) grade(w, +e.key);
+    else if (e.key === "ArrowDown" && !shown) easier();
+    else if (e.key === "ArrowUp") conceal();
+    else return false;
+  };
+  showFront();
+  app.append(card(front, answer, buttons, el("div", { class: "note" }, note), "rec"));
+}
 function distractors(w) {
   const taken = new Set([w.capsule, ...w.forms]);
   const verb = /^to /.test(w.gloss);
@@ -1814,7 +1881,7 @@ function renderChoice(w, note) {
     pick(options[i], grid.children[i]);
   };
   touch = { down: stepDown, right: goBack, pull: () => pullTarget(false) };
-  buttons.append(stay(action("easier", "↓", stepDown)));
+  if (rung && easierStage(rung.stage) !== null) buttons.append(stay(action("easier", "↓", stepDown)));
   app.append(card(el("div", { class: "hero en" }, w.gloss), el("div", { class: "answer" }, grid), buttons, info));
 }
 function renderType(w, note) {
@@ -2479,7 +2546,7 @@ function renderMemory() {
 /* Missed words or any week, in any format, alongside the daily review: answers count toward the
    word's record and the heatmap, but S.day and the week are left alone. */
 const MISSED_WITHIN = [[1, "today"], [3, "in the last 3 days"], [7, "in the last week"], [14, "in the last 2 weeks"], [30, "in the last month"], [0, "ever"]];
-const FORMATS = STAGES.map((stage, i) => [String(i), stage.label]).concat([["listen", "Listening"]]);
+const FORMATS = FORMAT_OF.map((stage, i) => [String(i), stage.label]).concat([["listen", "Listening"]]);
 const backLink = (text, href = "#today") => el("a", { href, style: "text-decoration:none" }, "← " + text);
 function practiceIds(o) {
   if (o.source === "week") {
@@ -2546,7 +2613,7 @@ function openPractice(preset) {
     el("fieldset", null, el("legend", null, "Format"), format),
     count,
     el("div", { class: "buttons" },
-      left ? el("button", { class: "act", type: "button", title: p.title + " · " + STAGES[p.stage].label,
+      left ? el("button", { class: "act", type: "button", title: p.title + " · " + FORMAT_OF[p.stage].label,
         onclick: () => { close(); location.hash = "#practice"; } }, "Resume (" + left + " left)") : null,
       el("button", { class: "act", type: "button", onclick: close }, "Cancel"),
       start));
@@ -2568,7 +2635,7 @@ function renderPractice() {
   const p = S.practice;
   if (!p) { location.hash = "#today"; return; }
   if (p.stage === null) return renderListen();
-  document.getElementById("label").replaceChildren(backLink("Practice · " + STAGES[p.stage].label));
+  document.getElementById("label").replaceChildren(backLink("Practice · " + FORMAT_OF[p.stage].label));
   document.getElementById("label").title = p.title;
   if (p.queue.length || p.missed.length) return renderCard();
   const again = ids => startPractice(ids, p.format, p.title);
