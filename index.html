@@ -557,7 +557,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <div class="line"><span>Read answers aloud</span><span><button id="voiceBtn"></button> · <button id="speakerBtn" title="AivisSpeech voice (v)" hidden></button> <button id="speedBtnTts" title="Speech speed (- slower, = faster, click to reset)"></button></span></div>
   <div class="line"><span>Buttons on cards</span><button id="zenBtn"></button></div>
   <div class="line"><span>Theme</span><button id="themeBtn"></button></div>
-  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">f227b76</span></div>
+  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">a8a2313</span></div>
 </dialog>
 <div id="explain" hidden></div>
 
@@ -2972,7 +2972,12 @@ function mergeStates(a, b) {
   for (const [day, n] of Object.entries(newer.log || {})) m.log[day] = Math.max(m.log[day] || 0, n);
   const byStart = (x, y) => x.start < y.start ? -1 : x.start > y.start ? 1 : 0;
   const weekProgress = w => (w.ready ? 1e6 : 0) + w.ids.length + (w.skipped || 0);
-  const weeks = [older.week, newer.week].filter(Boolean);
+  /* A week nobody has touched yet is only a placeholder: a device that was opened after a long gap
+     rolls its stale week over to an empty one before its first pull, and that must not displace
+     the week the other device is drilling. */
+  const untouched = w => !w.ready && !w.ids.length && !w.skipped;
+  let weeks = [older.week, newer.week].filter(Boolean);
+  if (weeks.some(w => !untouched(w))) weeks = weeks.filter(w => !untouched(w));
   m.week = weeks.length === 2 && weeks[0].start === weeks[1].start
     ? (weekProgress(weeks[0]) > weekProgress(weeks[1]) ? weeks[0] : weeks[1])
     : weeks.sort(byStart).pop() || null;
