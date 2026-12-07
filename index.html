@@ -557,7 +557,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <div class="line"><span>Read answers aloud</span><span><button id="voiceBtn"></button> · <button id="speakerBtn" title="AivisSpeech voice (v)" hidden></button> <button id="speedBtnTts" title="Speech speed (- slower, = faster, click to reset)"></button></span></div>
   <div class="line"><span>Buttons on cards</span><button id="zenBtn"></button></div>
   <div class="line"><span>Theme</span><button id="themeBtn"></button></div>
-  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">a8a2313</span></div>
+  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">4786391</span></div>
 </dialog>
 <div id="explain" hidden></div>
 
@@ -3023,7 +3023,9 @@ function syncNow() {
     for (let attempt = 0; attempt < 3; attempt++) {
       const remote = await fetchRemote();
       if (!remote) syncCfg.sha = null;
-      else if (remote.sha !== syncCfg.sha) {
+      /* A device with no answers of its own (new, or its storage cleared) always takes the remote,
+         even when the remote is its own last push: it must never push an empty state over it. */
+      else if (remote.sha !== syncCfg.sha || !Object.keys(S.status).length) {
         const mine = isDirty() && Object.keys(S.status).length > 0;
         adopt(mine ? mergeStates(S, remote.data) : remote.data, mine);
         syncCfg.sha = remote.sha;

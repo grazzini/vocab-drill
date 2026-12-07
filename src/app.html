@@ -3023,7 +3023,9 @@ function syncNow() {
     for (let attempt = 0; attempt < 3; attempt++) {
       const remote = await fetchRemote();
       if (!remote) syncCfg.sha = null;
-      else if (remote.sha !== syncCfg.sha) {
+      /* A device with no answers of its own (new, or its storage cleared) always takes the remote,
+         even when the remote is its own last push: it must never push an empty state over it. */
+      else if (remote.sha !== syncCfg.sha || !Object.keys(S.status).length) {
         const mine = isDirty() && Object.keys(S.status).length > 0;
         adopt(mine ? mergeStates(S, remote.data) : remote.data, mine);
         syncCfg.sha = remote.sha;
