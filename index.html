@@ -557,7 +557,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <div class="line"><span>Read answers aloud</span><span><button id="voiceBtn"></button> · <button id="speakerBtn" title="AivisSpeech voice (v)" hidden></button> <button id="speedBtnTts" title="Speech speed (- slower, = faster, click to reset)"></button></span></div>
   <div class="line"><span>Buttons on cards</span><button id="zenBtn"></button></div>
   <div class="line"><span>Theme</span><button id="themeBtn"></button></div>
-  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">4786391</span></div>
+  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">e7fb57f</span></div>
 </dialog>
 <div id="explain" hidden></div>
 
@@ -1358,6 +1358,14 @@ function mainMode() {
     S.day = { date: today, stage, queue: shuffle(S.week.ids), missed: [], cleared: [], round: 1 };
     save();
   }
+  if (S.day.missed.length || S.day.round > 1) {   /* from when misses came back: seen today is done */
+    const seen = new Set(S.day.cleared.concat(S.day.missed));
+    S.day.queue = S.day.queue.filter(id => !seen.has(id));
+    S.day.cleared = [...seen];
+    S.day.missed = [];
+    S.day.round = 1;
+    save();
+  }
   return S.day.queue.length || S.day.missed.length ? "review" : reviews;
 }
 let renderedOn = null;   /* the day the visible view was built for */
@@ -1598,7 +1606,7 @@ function pullTarget(revealAtBottom) {
   if (next === null) return revealAtBottom ? { cap: "Release to see", name: "the answer", why: "" } : null;
   const caps = next <= 1 && rung.start > 1;
   return { cap: "Release for an easier format", name: RUNG_NAMES[next],
-    why: rung.capped || caps ? "Got it will then count as Hard" : "Your grade stays as you give it" };
+    why: weekCards() ? "" : rung.capped || caps ? "Got it will then count as Hard" : "Your grade stays as you give it" };
 }
 function ladderRail() {
   if (!rung) return null;
@@ -1625,12 +1633,24 @@ function stepDown() {
   if (rung.stage <= 1 && rung.start > 1) rung.capped = true;
   render();
 }
+/* This week's daily cards are exposure, not a test: Next instead of grades, each word once a day.
+   Their first graded answer is their first spaced review, once the week is over. */
+const weekCards = () => sessionMode === "review";
 /* The last grade, so it can be taken back: what it changed, as it was before. */
 let lastGrade = null;
 function grade(w, rating) {
   const before = session(), today = currentDay();
   lastGrade = { w, rating, mode: sessionMode, session: structuredClone(before), result: S.results[w.id] ? { ...S.results[w.id] } : null,
     revlog: S.revlog.length, logged: S.log[today] || 0, today, history: S.history.length, last: S.last };
+  if (weekCards()) {   /* this week's words: seen is done, nothing graded, no second pass */
+    rung = null;
+    before.cleared.push(before.queue.shift());
+    remember(w.id);
+    if (!before.queue.length) S.last = { done: before.cleared.length, total: before.cleared.length };
+    save();
+    render();
+    return;
+  }
   if (rung && rung.capped && rating > 2) rating = 2;   /* needed the sentence: Hard at best */
   rung = null;
   const d = before, item = d.queue.shift(), correct = rating > 1;
@@ -1705,7 +1725,7 @@ function renderCardOnly() {
   const note = [srs ? "SRS review" : "",
     d.round > 1 ? (srs ? "second pass, " : "Missed words · ") + d.queue.length + " left"
       : seen === null ? "" : seen === 0 ? "seen earlier today" : "seen " + (seen === 1 ? "yesterday" : seen + " days ago"),
-    rung.capped ? "with the sentence, Got it counts as Hard" : rung.steps ? "easier format" : ""].filter(Boolean).join(" · ");
+    rung.capped && !weekCards() ? "with the sentence, Got it counts as Hard" : rung.steps ? "easier format" : ""].filter(Boolean).join(" · ");
   if (sessionMode !== "practice") document.getElementById("label").textContent = (srs ? "SRS review · " : "") + stage.label;
   if (stage.kind === "id") renderRecognition(w, stage, note, S.srs[w.id] ? wordKey(w.id) : null);
   else if (stage.kind === "recall") renderRecall(w, note, S.srs[w.id] ? wordKey(w.id) : null);
@@ -1733,14 +1753,14 @@ function renderRecognition(w, stage, note, key) {
   const easier = () => shown ? null : rung && easierStage(rung.stage) !== null ? stepDown() : reveal();
   const gestures = touch = { left: dx => grade(w, dx ? strength(dx) : 3), right: goBack, down: easier, up: () => conceal(),
     tap: () => shown ? speak() : reveal(), pull: () => shown ? null : pullTarget(true),
-    strength: dx => { const g = rung && rung.capped ? 2 : strength(dx), n = key && nextInterval(key, g); return { g, next: n ? "next in " + inDays(n) : "" }; } };
+    strength: weekCards() ? null : dx => { const g = rung && rung.capped ? 2 : strength(dx), n = key && nextInterval(key, g); return { g, next: n ? "next in " + inDays(n) : "" }; } };
   /* Hard · easy sit under Got it; on the front the row is kept empty so nothing moves. */
   const easy = action("easy", "4", () => grade(w, 4));
   easy.classList.add("easy");
   const extra = () => [el("span"), stay(el("div", { class: "grades" },
     action("hard", "2", () => grade(w, 2)), el("span", { class: "dot" }, "·"), easy)), el("span")];
   const showFront = () => {
-    buttons.replaceChildren(action("Show", " ", reveal, "space"), action("Got it", "j", () => grade(w, 3)),
+    buttons.replaceChildren(action("Show", " ", reveal, "space"), action(weekCards() ? "Next" : "Got it", "j", () => grade(w, 3)),
       rung && easierStage(rung.stage) !== null ? stay(action("easier", "↓", stepDown)) : el("span"));
     if (aux) { info.before(aux); gestures.word = cheat; }   /* tapping the key word peeks at its furigana */
   };
@@ -1752,11 +1772,12 @@ function renderRecognition(w, stage, note, key) {
       el("div", { class: "reading" }, w.kana),
       el("div", { class: "gloss" }, w.gloss),
       ...(sentence ? [sentenceEnglish(sentence)] : []));
-    buttons.replaceChildren(
-      action("Repeat", "r", speak),
-      action("Got it", "j", () => grade(w, 3)),
-      stay(action("Missed", "k", () => grade(w, 1))),
-      ...extra());
+    buttons.replaceChildren(...(weekCards()
+      ? [action("Repeat", "r", speak), action("Next", "j", () => grade(w, 3)), el("span")]
+      : [action("Repeat", "r", speak),
+        action("Got it", "j", () => grade(w, 3)),
+        stay(action("Missed", "k", () => grade(w, 1))),
+        ...extra()]));
     if (aux) aux.remove();
     announce();
   };
@@ -1767,10 +1788,11 @@ function renderRecognition(w, stage, note, key) {
     showFront();
   };
   keys = e => {
-    if (e.key === " " || e.key === "Enter") reveal();
+    if ((e.key === " " || e.key === "Enter") && shown && weekCards()) grade(w, 3);
+    else if (e.key === " " || e.key === "Enter") reveal();
     else if (e.key === "j") grade(w, 3);   /* no need to reveal a word you're sure of */
-    else if (shown && e.key === "k") grade(w, 1);
-    else if (/^[1-4]$/.test(e.key) && (shown || e.key !== "1")) grade(w, +e.key);
+    else if (!weekCards() && shown && e.key === "k") grade(w, 1);
+    else if (!weekCards() && /^[1-4]$/.test(e.key) && (shown || e.key !== "1")) grade(w, +e.key);
     else if (aux && !shown && e.key === "f") cheat();
     else if (e.key === "ArrowDown" && !shown) easier();
     else if (e.key === "ArrowUp") conceal();
@@ -1812,12 +1834,12 @@ function renderRecall(w, note, key) {
   const easier = () => shown ? null : canStep() ? stepDown() : reveal();
   touch = { left: dx => grade(w, dx ? strength(dx) : 3), right: goBack, down: easier, up: () => conceal(),
     tap: () => shown ? speak() : reveal(), pull: () => shown ? null : pullTarget(true),
-    strength: dx => { const g = strength(dx), n = key && nextInterval(key, g); return { g, next: n ? "next in " + inDays(n) : "" }; } };
+    strength: weekCards() ? null : dx => { const g = strength(dx), n = key && nextInterval(key, g); return { g, next: n ? "next in " + inDays(n) : "" }; } };
   const easy = action("easy", "4", () => grade(w, 4));
   easy.classList.add("easy");
   const extra = () => [el("span"), stay(el("div", { class: "grades" },
     action("hard", "2", () => grade(w, 2)), el("span", { class: "dot" }, "·"), easy)), el("span")];
-  const showFront = () => buttons.replaceChildren(action("Show", " ", reveal, "space"), action("Got it", "j", () => grade(w, 3)),
+  const showFront = () => buttons.replaceChildren(action("Show", " ", reveal, "space"), action(weekCards() ? "Next" : "Got it", "j", () => grade(w, 3)),
     canStep() ? stay(action("easier", "↓", stepDown)) : el("span"));
   const reveal = () => {
     if (shown) return;
@@ -1826,11 +1848,12 @@ function renderRecall(w, note, key) {
     const hero = el("div", { class: heroClass(w.word), lang: "ja" }, linkedWord(w, true));
     answer.replaceChildren(hero, w.kana !== w.word ? el("div", { class: "reading" }, w.kana) : "");
     showStrokes(hero);
-    buttons.replaceChildren(
-      action("Repeat", "r", speak),
-      action("Got it", "j", () => grade(w, 3)),
-      stay(action("Missed", "k", () => grade(w, 1))),
-      ...extra());
+    buttons.replaceChildren(...(weekCards()
+      ? [action("Repeat", "r", speak), action("Next", "j", () => grade(w, 3)), el("span")]
+      : [action("Repeat", "r", speak),
+        action("Got it", "j", () => grade(w, 3)),
+        stay(action("Missed", "k", () => grade(w, 1))),
+        ...extra()]));
     announce();
   };
   const conceal = () => {
@@ -1840,10 +1863,11 @@ function renderRecall(w, note, key) {
     showFront();
   };
   keys = e => {
-    if (e.key === " " || e.key === "Enter") reveal();
+    if ((e.key === " " || e.key === "Enter") && shown && weekCards()) grade(w, 3);
+    else if (e.key === " " || e.key === "Enter") reveal();
     else if (e.key === "j") grade(w, 3);
-    else if (shown && e.key === "k") grade(w, 1);
-    else if (/^[1-4]$/.test(e.key) && (shown || e.key !== "1")) grade(w, +e.key);
+    else if (!weekCards() && shown && e.key === "k") grade(w, 1);
+    else if (!weekCards() && /^[1-4]$/.test(e.key) && (shown || e.key !== "1")) grade(w, +e.key);
     else if (e.key === "ArrowDown" && !shown) easier();
     else if (e.key === "ArrowUp") conceal();
     else return false;
