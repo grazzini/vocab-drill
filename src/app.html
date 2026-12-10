@@ -683,6 +683,38 @@ function addDays(day, n) {
   d.setDate(d.getDate() + n);
   return iso(d);
 }
+/* A new word's week is exposure, not reviews: from the diagnostic until the week is over, the log keeps
+   only the diagnostic's Again. Weeks up to EXPOSURE_WEEKS_FROM were graded day by day, and those answers
+   are dropped here: on load and after every merge, so a device with an old log can't bring them back.
+   A week ends when the next one starts; the week still running has no end yet. */
+const EXPOSURE_WEEKS_FROM = "2026-12-07";
+function dropWeekAnswers(state) {
+  const weeks = [...(state.weeks || []), ...(state.week ? [state.week] : [])]
+    .filter(w => w.ids.length && w.start < EXPOSURE_WEEKS_FROM).sort((a, b) => a.start < b.start ? -1 : 1);
+  if (!weeks.length || !state.revlog) return false;
+  const starts = [...(state.weeks || []), ...(state.week ? [state.week] : [])].map(w => w.start).sort();
+  const span = new Map();
+  for (const w of weeks) {
+    const end = starts.find(s => s > w.start) || "9999";
+    for (const id of w.ids) span.set(id, { start: w.start, diag: w.madeOn || w.start, end });
+  }
+  const kept = new Set(), before = state.revlog.length;
+  state.revlog = state.revlog.filter(([t, id, , g, , seed]) => {
+    const s = span.get(id), day = dayOfSeconds(t);
+    if (seed || !s || day < s.start || day >= s.end) return true;
+    if (g === 1 && day <= s.diag && !kept.has(id)) return kept.add(id);   /* the diagnostic's Again */
+    return false;
+  });
+  return state.revlog.length < before;
+}
+if (dropWeekAnswers(S)) {
+  const r = S.srsDay;   /* today's reviews were planned from the old log: plan again unless started */
+  if (r && !r.cleared.length && !r.missed.length && r.round === 1) S.srsDay = null;
+  S.savedAt = Date.now();
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch {}
+}
+/* This week's new words aren't logged outside the diagnostic, in practice either. */
+const inFirstWeek = id => !!S.week && S.week.ids.includes(id) && !S.srs[id];
 let shownAt = Date.now();   /* when the visible card appeared */
 function logAnswer(id, card, rating) {
   const now = Date.now();
@@ -1656,7 +1688,7 @@ function grade(w, rating) {
   const d = before, item = d.queue.shift(), correct = rating > 1;
   (correct ? d.cleared : d.missed).push(item);
   if (!correct && d.slipped && !d.slipped.includes(w.id)) d.slipped.push(w.id);
-  logAnswer(w.id, RECOGNITION, rating);
+  if (!inFirstWeek(w.id)) logAnswer(w.id, RECOGNITION, rating);
   const result = S.results[w.id] || (S.results[w.id] = { passed: 0, total: 0, last: false });
   result.passed += correct ? 1 : 0;
   result.total++;
@@ -3030,6 +3062,7 @@ function mergeStates(a, b) {
 function adopt(data, changed) {
   Object.keys(S).forEach(k => delete S[k]);
   Object.assign(S, structuredClone(DEFAULTS), data);
+  if (dropWeekAnswers(S)) changed = true;   /* a device on an older build may have merged them back */
   memo = null;
   rwkvReplay();
   if (changed) S.savedAt = Date.now();
