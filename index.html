@@ -557,7 +557,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <div class="line"><span>Read answers aloud</span><span><button id="voiceBtn"></button> · <button id="speakerBtn" title="AivisSpeech voice (v)" hidden></button> <button id="speedBtnTts" title="Speech speed (- slower, = faster, click to reset)"></button></span></div>
   <div class="line"><span>Buttons on cards</span><button id="zenBtn"></button></div>
   <div class="line"><span>Theme</span><button id="themeBtn"></button></div>
-  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">bd2e43d</span></div>
+  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">d7db120</span></div>
 </dialog>
 <div id="explain" hidden></div>
 
@@ -578,8 +578,10 @@ const STAGES = [
 const RECALL = 5, TYPE = STAGES.length, CHOOSE_FURIGANA = TYPE + 1;
 const FORMAT_OF = [...STAGES, { kind: "type", label: "Production · type" },
   { kind: "choice", furigana: true, label: "Production · choose · furigana" }];
-/* Two ladders, easiest first: pulling down for an easier format stays on the card's own ladder. */
-const LADDERS = [[2, 0, 1, 3], [CHOOSE_FURIGANA, 4, RECALL, TYPE]];
+/* Ladders, easiest first: pulling down for an easier format stays on the card's own ladder. The word
+   with furigana is a week stage only, a ladder of its own: the word's ladder steps into the sentence
+   and never back out to the word. */
+const LADDERS = [[0, 1, 3], [2], [CHOOSE_FURIGANA, 4, RECALL, TYPE]];
 const ladderOf = stage => LADDERS.find(l => l.includes(stage));
 
 /* ---------- data ---------- */
@@ -1618,8 +1620,8 @@ function action(text, key, handler, keyName) {
 const inPractice = () => location.hash === "#practice" && !!S.practice;
 const session = () => sessionMode === "practice" ? S.practice : sessionMode === "srs" ? S.srsDay : S.day;
 /* Which stage shows a queue item: a review card's own format, else the session's stage. */
-/* Two ladders of formats, easiest to hardest. Recognition: 2 word with furigana, 0 sentence with
-   furigana, 1 sentence, 3 word. Production: choose with furigana, 4 choose, 5 recall (self-judged),
+/* Ladders of formats, easiest to hardest. Recognition: 0 sentence with furigana, 1 sentence, 3 word
+   (2 word with furigana stands alone). Production: choose with furigana, 4 choose, 5 recall (self-judged),
    TYPE (practice only). A card
    starts on a rung and swipes down to easier ones on its own ladder; the answer is below the last.
    Week stages start on the day's stage; reviews by how likely the word is remembered (or at random):
@@ -1630,6 +1632,22 @@ const RUNG_NAMES = ["the sentence with furigana", "the sentence", "the word with
 function easierStage(stage) {
   const l = ladderOf(stage), i = l.indexOf(stage);
   return i > 0 ? l[i - 1] : null;
+}
+/* The rung above, back toward where the card started (never harder than that), or null. */
+function harderStage() {
+  const l = rung && ladderOf(rung.stage), i = l ? l.indexOf(rung.stage) : -1;
+  return l && i < l.indexOf(rung.start) ? l[i + 1] : null;
+}
+function stepUp() {
+  const next = harderStage();
+  if (next === null) return false;
+  rung.stage = next;
+  render();
+}
+/* Whether an easier rung on this one's ladder adds furigana: then there's no peeking at it here. */
+function furiganaBelow(stage) {
+  const l = ladderOf(stage);
+  return l.slice(0, l.indexOf(stage)).some(s => FORMAT_OF[s].furigana);
 }
 /* What pulling the prompt down would do, for the pull label: an easier rung, or the answer under the last. */
 function pullTarget(revealAtBottom) {
@@ -1643,6 +1661,7 @@ function pullTarget(revealAtBottom) {
 function ladderRail() {
   if (!rung) return null;
   const l = ladderOf(rung.stage), at = l.indexOf(rung.stage);
+  if (l.length < 2) return null;
   return el("div", { class: "rail", ariaHidden: "true" }, l.map((n, i) =>
     el("i", { class: i === at ? "now" : i === at - 1 ? "next" : i > at ? "done" : "" })).reverse());
 }
@@ -1757,7 +1776,7 @@ function renderCardOnly() {
   const note = [srs ? "SRS review" : "",
     d.round > 1 ? (srs ? "second pass, " : "Missed words · ") + d.queue.length + " left"
       : seen === null ? "" : seen === 0 ? "seen earlier today" : "seen " + (seen === 1 ? "yesterday" : seen + " days ago"),
-    rung.capped && !weekCards() ? "with the sentence, Got it counts as Hard" : rung.steps ? "easier format" : ""].filter(Boolean).join(" · ");
+    rung.capped && !weekCards() ? "with the sentence, Got it counts as Hard" : rung.stage !== rung.start ? "easier format" : ""].filter(Boolean).join(" · ");
   if (sessionMode !== "practice") document.getElementById("label").textContent = (srs ? "SRS review · " : "") + stage.label;
   if (stage.kind === "id") renderRecognition(w, stage, note, S.srs[w.id] ? wordKey(w.id) : null);
   else if (stage.kind === "recall") renderRecall(w, note, S.srs[w.id] ? wordKey(w.id) : null);
@@ -1769,44 +1788,48 @@ function renderRecognition(w, stage, note, key) {
   const front = el("div", { class: heroClass(w.word) + (stage.furigana ? "" : " hidekey"), lang: "ja" }, linkedWord(w, true));
   lookup = w;
   const answer = el("div", { class: "answer" });
-  /* Three fixed slots, so Got it never moves: Show | Got it | – becomes Repeat | Got it | Missed. */
+  /* Three fixed slots, so Got it never moves: Show | Got it | easier becomes Hide | Got it | Missed. */
   const buttons = el("div", { class: "actions hotkeys slots gestures" });
   const cheat = () => front.classList.toggle("hidekey");
-  const aux = stage.furigana ? null : action("Furigana", "f", cheat);
+  const aux = stage.furigana || furiganaBelow(rung.stage) ? null : action("Furigana", "f", cheat);
   if (aux) aux.classList.add("cheat");
   let sentence = null, shown = false;
-  /* Swipes turn pages, as in listening: finger left is got it (next), finger right goes back a card.
-     Down shows the answer, up hides it again. A tap repeats.
-     With the answer up, Got it and Missed stay on screen in zen too: Missed has no swipe. */
+  /* The answer is a toggle of its own, not a rung: it can be up on any rung, and stays up (or down) as
+     ↓ and ↑ move between rungs, each rung showing its own answer under its own prompt.
+     Swipes: finger left is got it (next), finger right goes back a card, down an easier rung, up a
+     harder one (back toward where the card started). A tap shows the answer, then repeats. */
   /* A left swipe grades by how far it goes: short is Good, long is Easy (30% of the width, but never
      more than 160px, so it's no reach on a tablet). Missed and Hard stay buttons. */
   const EASY_AT = Math.min(160, innerWidth * 0.3);
   const strength = dx => -dx < EASY_AT ? 3 : 4;
-  const easier = () => shown ? null : rung && easierStage(rung.stage) !== null ? stepDown() : reveal();
-  const gestures = touch = { left: dx => grade(w, dx ? strength(dx) : 3), right: goBack, down: easier, up: () => conceal(),
-    tap: () => shown ? speak() : reveal(), pull: () => shown ? null : pullTarget(true),
+  const canStep = () => easierStage(rung.stage) !== null;
+  const easierButton = () => canStep() ? stay(action("easier", "↓", stepDown)) : el("span");
+  const gestures = touch = { left: dx => grade(w, dx ? strength(dx) : 3), right: goBack, down: stepDown, up: stepUp,
+    tap: () => shown ? speak() : reveal(), pull: () => pullTarget(false),
     strength: weekCards() ? null : dx => { const g = rung && rung.capped ? 2 : strength(dx), n = key && nextInterval(key, g); return { g, next: n ? "next in " + inDays(n) : "" }; } };
   /* Hard · easy sit under Got it; on the front the row is kept empty so nothing moves. */
   const easy = action("easy", "4", () => grade(w, 4));
   easy.classList.add("easy");
   const extra = () => [el("span"), stay(el("div", { class: "grades" },
-    action("hard", "2", () => grade(w, 2)), el("span", { class: "dot" }, "·"), easy)), el("span")];
+    action("hard", "2", () => grade(w, 2)), el("span", { class: "dot" }, "·"), easy)), easierButton()];
   const showFront = () => {
     buttons.replaceChildren(action("Show", " ", reveal, "space"), action(weekCards() ? "Next" : "Got it", "j", () => grade(w, 3)),
-      rung && easierStage(rung.stage) !== null ? stay(action("easier", "↓", stepDown)) : el("span"));
+      easierButton());
     if (aux) { info.before(aux); gestures.word = cheat; }   /* tapping the key word peeks at its furigana */
   };
+  const showAnswer = () => answer.replaceChildren(   /* replaceChildren, unlike el, would print a null */
+    el("div", { class: "reading" }, w.kana),
+    el("div", { class: "gloss" }, w.gloss),
+    ...(sentence ? [sentenceEnglish(sentence)] : []));
   const reveal = () => {
     if (shown) return;
-    shown = true;
+    shown = rung.shown = true;
     gestures.word = null;
-    answer.replaceChildren(   /* replaceChildren, unlike el, would print a null */
-      el("div", { class: "reading" }, w.kana),
-      el("div", { class: "gloss" }, w.gloss),
-      ...(sentence ? [sentenceEnglish(sentence)] : []));
+    showAnswer();
+    const hide = stay(action("Hide", " ", conceal, "space"));
     buttons.replaceChildren(...(weekCards()
-      ? [action("Repeat", "r", speak), action("Next", "j", () => grade(w, 3)), el("span")]
-      : [action("Repeat", "r", speak),
+      ? [hide, action("Next", "j", () => grade(w, 3)), easierButton()]
+      : [hide,
         action("Got it", "j", () => grade(w, 3)),
         stay(action("Missed", "k", () => grade(w, 1))),
         ...extra()]));
@@ -1815,24 +1838,26 @@ function renderRecognition(w, stage, note, key) {
   };
   const conceal = () => {
     if (!shown) return;
-    shown = false;
+    shown = rung.shown = false;
     answer.replaceChildren();
     showFront();
   };
   keys = e => {
-    if ((e.key === " " || e.key === "Enter") && shown && weekCards()) grade(w, 3);
-    else if (e.key === " " || e.key === "Enter") reveal();
+    if (e.key === "Enter" && shown && weekCards()) grade(w, 3);
+    else if (e.key === " ") shown ? conceal() : reveal();
+    else if (e.key === "Enter") reveal();
     else if (e.key === "j") grade(w, 3);   /* no need to reveal a word you're sure of */
     else if (!weekCards() && shown && e.key === "k") grade(w, 1);
     else if (!weekCards() && /^[1-4]$/.test(e.key) && (shown || e.key !== "1")) grade(w, +e.key);
     else if (aux && !shown && e.key === "f") cheat();
-    else if (e.key === "ArrowDown" && !shown) easier();
-    else if (e.key === "ArrowUp") conceal();
+    else if (e.key === "ArrowDown") stepDown();
+    else if (e.key === "ArrowUp") stepUp();
     else return false;
   };
   const info = el("span", null, note);
   showFront();
   app.append(card(front, answer, buttons, el("div", { class: "note" }, aux, info), "rec"));
+  if (rung.shown) reveal();
   if (!stage.context) showStrokes(front);
   else {
     front.style.visibility = "hidden";
@@ -1847,6 +1872,7 @@ function renderRecognition(w, stage, note, key) {
       }
       sentence = list[0];
       spokenSentence = sentence.text;
+      if (shown) showAnswer();   /* the answer was already up: add the sentence's English */
       front.className = "hero sentence" + (front.classList.contains("hidekey") ? " hidekey" : "");
       front.replaceChildren(...renderSentence(sentence, true, w));
       fitLine(front);
@@ -1921,7 +1947,9 @@ function distractors(w) {
   return picks;
 }
 function renderChoice(w, note, furigana) {
-  const options = shuffle([w, ...distractors(w)]);
+  /* Kept on the rung, so choosing with furigana shows the same four in the same places. */
+  const options = rung && rung.options || shuffle([w, ...distractors(w)]);
+  if (rung) rung.options = options;
   const buttons = el("div", { class: "actions hotkeys gestures" });
   let settled = false;
   const pick = (o, node) => {
@@ -1948,11 +1976,12 @@ function renderChoice(w, note, furigana) {
   const info = el("div", { class: "note" }, note);
   keys = e => {
     if (e.key === "ArrowDown") return stepDown();
+    if (e.key === "ArrowUp") return stepUp();
     const i = "1234".indexOf(e.key);
     if (i < 0 || i >= options.length) return false;
     pick(options[i], grid.children[i]);
   };
-  touch = { down: stepDown, right: goBack, pull: () => pullTarget(false) };
+  touch = { down: stepDown, up: stepUp, right: goBack, pull: () => pullTarget(false) };
   if (rung && easierStage(rung.stage) !== null) buttons.append(stay(action("easier", "↓", stepDown)));
   app.append(card(el("div", { class: "hero en" }, w.gloss), el("div", { class: "answer" }, grid), buttons, info));
 }
@@ -1987,7 +2016,7 @@ function renderType(w, note) {
     settle(value ? accepted.has(value) : false);   /* Return on an empty box: don't know */
   });
   buttons.append(stay(action("Don't know", "", () => settle(false), " ")), stay(action("easier", "↓", stepDown)));
-  touch = { down: stepDown, right: goBack, pull: () => pullTarget(false) };
+  touch = { down: stepDown, up: stepUp, right: goBack, pull: () => pullTarget(false) };
   app.append(card([el("div", { class: "hero en" }, w.gloss), input], answer, buttons, el("div", { class: "note" }, note)));
   input.focus();
 }
