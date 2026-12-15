@@ -158,6 +158,10 @@ body.weekList footer { display: none; }
 #explain .q { font-family: var(--ja); color: var(--dim); margin-bottom: 6px; white-space: normal; }
 #explain .q b { color: var(--accent); font-weight: normal; }
 #explain .err { color: var(--accent); }
+#toast { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 4; max-width: calc(100vw - 32px);
+  padding: 8px 14px; background: var(--tint); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font-size: .95rem; }
+#toast[hidden] { display: none; }
+#toast.err { color: var(--accent); }
 
 /* Every card has the same four fixed zones, so nothing moves while it changes: the main text,
    the answer, the controls, and a line of notes. The header and navbar are measured (--headH, --footH). */
@@ -551,6 +555,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <button class="line" id="lookBtn"><span>Look up on Jisho</span><kbd>l</kbd></button>
   <button class="line" id="askBtn" title="Explain the selection or sentence (Google AI Mode)"><span>Explain this sentence</span><kbd>E</kbd></button>
   <button class="line" id="strokesOnceBtn"><span>Draw the strokes once</span><kbd>s</kbd></button>
+  <button class="line" id="flagBtn" title="A poor example for this word, e.g. a set phrase using it in another sense"><span>Flag this sentence</span><kbd>F</kbd></button>
   <h3>How it looks and sounds</h3>
   <div class="line"><span>Font</span><button id="fontBtn"></button></div>
   <div class="line"><span>Stroke mode</span><span><button id="strokeBtn"></button> · <button id="speedBtn"></button></span></div>
@@ -560,6 +565,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">/*BUILD*/</span></div>
 </dialog>
 <div id="explain" hidden></div>
+<div id="toast" role="status" hidden></div>
 
 <script id="words" type="application/json">/*WORDS*/[]</script>
 <script>
@@ -1014,7 +1020,8 @@ async function fetchSentences(w, count) {
   const cached = cachedSentences(w);
   if (cached && cached.asked >= count) return shuffle(cached.found).slice(0, count);
   await sentencesReady;
-  const data = window.SENTENCES, refs = (data && data.w[w.id]) || [];
+  const data = window.SENTENCES, hidden = flaggedHere();
+  const refs = ((data && data.w[w.id]) || []).filter(([index]) => !hidden.has(w.id + "\t" + data.s[index][1]));
   const found = (refs.length > count ? shuffle(refs).slice(0, count) : refs).map(sentenceFrom);
   /* The sentence shows at once; Google's English replaces Tatoeba's when it arrives (cached once all have). */
   Promise.all(found.map(googleTranslate)).then(() => {
@@ -1356,6 +1363,7 @@ let touch = null;  /* gesture handlers for the visible view: { left, right, up, 
 let undo = null;   /* last diagnostic answer, this session only */
 let lookup = null; /* word the l, L and r keys act on */
 let spokenSentence = null; /* sentence on the current card, read instead of the word */
+let flagTarget = null;     /* { w, s }: the word and sentence F flags */
 let peek = null;   /* position in S.history being viewed; null is the live card */
 const HISTORY_SIZE = 200;
 function remember(id) {
@@ -1427,6 +1435,7 @@ function render() {
   touch = null;
   lookup = null;
   spokenSentence = null;
+  flagTarget = null;
   hush();
   closeExplain();
   strokeHero = null;
@@ -1872,6 +1881,7 @@ function renderRecognition(w, stage, note, key) {
       }
       sentence = list[0];
       spokenSentence = sentence.text;
+      flagTarget = { w, s: sentence };
       if (shown) showAnswer();   /* the answer was already up: add the sentence's English */
       front.className = "hero sentence" + (front.classList.contains("hidekey") ? " hidekey" : "");
       front.replaceChildren(...renderSentence(sentence, true, w));
@@ -2278,11 +2288,11 @@ function listenSource() {
 }
 /* One sentence per word, going back for seconds only if there are too few words. */
 function listenCards([ids, size]) {
-  const data = window.SENTENCES, seen = new Set();
+  const data = window.SENTENCES, seen = new Set(), hidden = flaggedHere();
   if (!ids.length || !data) return [];
   return shuffle(ids)
     .flatMap(id => shuffle(data.w[id] || []).map((ref, pass) => ({ w: BY_ID.get(id), ref, pass })))
-    .filter(card => card.w)
+    .filter(card => card.w && !hidden.has(card.w.id + "\t" + data.s[card.ref[0]][1]))
     .sort((a, b) => a.pass - b.pass)
     .filter(card => !seen.has(card.ref[0]) && seen.add(card.ref[0]))
     .slice(0, size)
@@ -2358,6 +2368,7 @@ function renderListen() {
   paint();
   lookup = w;
   spokenSentence = s.text;
+  flagTarget = { w, s };
   keys = e => {
     if (e.key === "ArrowRight") nextListen();
     else if (e.key === "ArrowLeft") prevListen();
@@ -3015,8 +3026,8 @@ function toBase64(text) {
   return btoa(bin);
 }
 const fromBase64 = b64 => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, "")), c => c.charCodeAt(0)));
-async function github(method, body, accept) {
-  const path = syncCfg.path.split("/").map(encodeURIComponent).join("/");
+async function github(method, body, accept, file) {
+  const path = (file || syncCfg.path).split("/").map(encodeURIComponent).join("/");
   const res = await fetch("https://api.github.com/repos/" + syncCfg.repo + "/contents/" + path, {
     method, cache: "no-store", body: body && JSON.stringify(body),
     headers: { authorization: "Bearer " + syncCfg.token, accept: accept || "application/vnd.github+json" },
@@ -3102,6 +3113,7 @@ function adopt(data, changed) {
 /* Pull, merge if both sides changed, push if this side has news. Callable from JS: vocabSync.now(). */
 function syncNow() {
   if (!syncCfg) return setupSync();
+  if ((loadFlags().outbox || []).length) sendFlags();
   clearTimeout(syncTimer);
   if (syncing) return syncing;
   syncStatus("busy");
@@ -3159,6 +3171,69 @@ function clickSync() {
       && confirm(document.getElementById("syncBtn").title.replace(/ — .*$/, "") + "\n\nChange sync settings? (Cancel retries.)")) return setupSync();
   syncNow();
 }
+/* ---------- flagging sentences ---------- */
+/* F: this sentence is a poor example of this word (usually a set phrase using it in another sense). Each flag
+   is its own file, flagged/<time>.json, in the sync repo; tools/review_flags.py picks them up, re-chooses
+   the word's sentences and deploys. Until then the sentence is hidden on this device. Flags that can't be
+   sent yet wait in an outbox and go with the next sync. */
+const FLAGS_KEY = "vocab-drill.flags";   /* { hidden: ["wordId\tsentence"], outbox: [flag] } */
+const loadFlags = () => { try { return JSON.parse(localStorage.getItem(FLAGS_KEY)) || {}; } catch { return {}; } };
+const saveFlags = f => { try { localStorage.setItem(FLAGS_KEY, JSON.stringify(f)); } catch {} };
+const flaggedHere = () => new Set(loadFlags().hidden || []);
+let toastTimer = null;
+function toast(text, isErr) {
+  const box = document.getElementById("toast");
+  box.textContent = text;
+  box.classList.toggle("err", !!isErr);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, isErr ? 6000 : 2500);
+}
+function flagSentence() {
+  if (!flagTarget) return toast("No sentence on this card to flag", true);
+  const { w, s } = flagTarget, f = loadFlags(), key = w.id + "\t" + s.text;
+  if ((f.hidden || []).includes(key)) return toast("Already flagged");
+  f.hidden = [...(f.hidden || []), key];
+  f.outbox = [...(f.outbox || []), {
+    at: new Date().toISOString(), device: deviceName(),
+    word: { id: w.id, word: w.word, reading: w.kana, gloss: w.gloss, level: w.level },
+    sentence: { id: s.id || null, text: s.text, target: s.hit, english: s.english },
+  }];
+  saveFlags(f);
+  try { sessionStorage.removeItem(CACHE_PREFIX + w.id); } catch {}
+  toast("Flagged: 「" + s.text + "」");
+  sendFlags();
+}
+let sendingFlags = null;
+function sendFlags() {
+  if (!syncCfg) return toast("Flag kept on this device: set up sync (Y) to send it", true);
+  if (sendingFlags) return sendingFlags;
+  sendingFlags = (async () => {
+    try {
+      for (;;) {
+        const flag = (loadFlags().outbox || [])[0];
+        if (!flag) break;
+        const name = "flagged/" + flag.at.replace(/[:.]/g, "-") + "-" + Math.random().toString(36).slice(2, 6) + ".json";
+        let res;
+        for (let attempt = 0; attempt < 3; attempt++) {   /* 409: a sync committed at the same moment */
+          res = await github("PUT", { message: "flag " + flag.word.word + ": " + flag.sentence.text,
+            content: toBase64(JSON.stringify(flag, null, 1) + "\n") }, null, name);
+          if (res.status !== 409) break;
+          await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 2000));
+        }
+        if (!res.ok) throw new Error("GitHub " + res.status);
+        const f = loadFlags();
+        f.outbox = (f.outbox || []).filter(x => x.at !== flag.at);
+        saveFlags(f);
+      }
+    } catch (err) {
+      toast("Flag not sent yet (" + (err.message || err) + "); it goes with the next sync", true);
+    } finally {
+      sendingFlags = null;
+    }
+  })();
+  return sendingFlags;
+}
 window.vocabSync = { now: syncNow, setup: setupSync, get state() { return S; } };
 
 /* ---------- chrome ---------- */
@@ -3199,6 +3274,7 @@ document.getElementById("zenBtn").addEventListener("click", toggleZen);
 document.getElementById("themeBtn").addEventListener("click", toggleTheme);
 document.getElementById("askBtn").addEventListener("click", () => { sheet.close(); explainGoogle(); });
 document.getElementById("syncBtn").addEventListener("click", clickSync);
+document.getElementById("flagBtn").addEventListener("click", () => { sheet.close(); flagSentence(); });
 paintChrome();
 const holdShift = held => document.body.classList.toggle("shift", held);
 document.addEventListener("keyup", e => { if (e.key === "Shift") holdShift(false); });
@@ -3239,6 +3315,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === "v") cycleSpeaker();
   else if (e.key === "-") setSpeed(speechSpeed() - 0.1);
   else if (e.key === "=" || e.key === "+") setSpeed(speechSpeed() + 0.1);
+  else if (e.key === "F") flagSentence();
   else if (e.key === "y") syncNow();
   else if (e.key === "Y") setupSync();
 });

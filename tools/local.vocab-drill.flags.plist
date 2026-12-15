@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Every 4 hours: act on sentences flagged in the app. Install:
+       cp tools/local.vocab-drill.flags.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.vocab-drill.flags.plist
+     Run now: launchctl kickstart gui/$(id -u)/local.vocab-drill.flags -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>local.vocab-drill.flags</string>
+  <key>ProgramArguments</key><array><string>/Users/grazzini/vocab-drill/tools/review_flags.sh</string></array>
+  <key>StartInterval</key><integer>14400</integer>
+  <key>StandardOutPath</key><string>/Users/grazzini/Library/Logs/vocab-drill-flags.log</string>
+  <key>StandardErrorPath</key><string>/Users/grazzini/Library/Logs/vocab-drill-flags.log</string>
+</dict></plist>

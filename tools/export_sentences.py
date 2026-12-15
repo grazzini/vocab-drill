@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write sentences.js, which index.html loads, from data/candidates.json and data/llm.json.
+"""Write sentences.js, which index.html loads, from data/candidates.json, data/llm.json and src/curated.json.
 
 Words the LLM has seen get its choices; other words get the top candidates. Any word still short of
 5 is topped up from data/written/*.tsv (word id, Japanese, target substring, English), checked here:
@@ -57,6 +57,10 @@ def main():
     candidates = json.loads((ROOT / "data" / "candidates.json").read_text(encoding="utf8"))
     path = ROOT / "data" / "llm.json"
     llm = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+    # Words re-chosen after a flag (tools/review_flags.py) override everything else. Tracked in git.
+    curated = ROOT / "src" / "curated.json"
+    if curated.exists():
+        llm.update(json.loads(curated.read_text(encoding="utf8")))
     extra = {}
     for file in sorted((ROOT / "data" / "written").glob("*.tsv")):
         for line in file.read_text(encoding="utf8").splitlines():
@@ -76,12 +80,19 @@ def main():
     for w in load_words():
         pool, chosen = candidates[w["id"]], []
         result = llm.get(w["id"])
-        picks = [pool[i] for i in result["keep"] if 0 <= i < len(pool)][:WANTED] if result else pool[:WANTED]
+        if result and "keep_ids" in result:   # curated: by Tatoeba id, so a rebuilt candidates.json can't shift it
+            by_id = {c["id"]: c for c in pool}
+            picks = [by_id[i] for i in result["keep_ids"] if i in by_id][:WANTED]
+        else:
+            picks = [pool[i] for i in result["keep"] if 0 <= i < len(pool)][:WANTED] if result else pool[:WANTED]
+        dropped = set(result.get("drop", [])) if result else set()
         for c in picks:
             chosen.append([add(c["id"], c["text"], c["hrkt"], c["english"][0]), c["at"], c["end"] - c["at"]])
         for s in (result["written"] if result else []) + extra.get(w["id"], []):
             if len(chosen) >= WANTED:
                 break
+            if s["japanese"] in dropped:
+                continue
             at = s["japanese"].find(s["target"])
             if at < 0 or not s["target"]:
                 rejected += 1
