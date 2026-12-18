@@ -265,6 +265,9 @@ a.src:hover { opacity: 1; color: var(--ink); }
 .choice:hover:not(:disabled) { border-color: var(--ink); }
 .choice.right { border-color: var(--good); color: var(--good); }
 .choice.wrong { border-color: var(--accent); color: var(--accent); }
+/* Its number key, in the corner so the word stays centred: 1 2 over 3 4. */
+.choice { position: relative; }
+.choice kbd { position: absolute; top: 3px; left: 7px; font: .8rem var(--en); color: var(--dim); }
 .typed {
   font: 400 clamp(1.8rem, 6vw, 3rem) var(--ja); color: var(--ink); text-align: center;
   background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
@@ -277,7 +280,7 @@ a.src:hover { opacity: 1; color: var(--ink); }
 body.zen:not(.listing) header #label, body.zen footer { opacity: 0; }
 body.zen footer:hover, body.zen footer:focus-within { opacity: 1; }
 body.zen #count { color: var(--dim); }
-body.zen .act kbd, body.zen .level { display: none; }
+body.zen .act kbd, body.zen .choice kbd, body.zen .level { display: none; }
 /* Hotkeys only in zen, except on touch screens, which have no keyboard. */
 @media (hover: hover) and (pointer: fine) {
   body.zen .actions.hotkeys, body.zen .cheat { visibility: hidden; }
@@ -297,7 +300,7 @@ body.zen .hero.en { font-size: clamp(3.1rem, 9.6vw, 6.5rem); }
   footer button { padding: 8px 6px; }
   body.zen footer { opacity: .45; }
   .act { padding: 10px 8px; }
-  .act kbd { display: none; }
+  .act kbd, .choice kbd { display: none; }
   .actions { gap: 8px 24px; }
   .weeknav button { padding: 6px 14px; }
   .ex .say::before { left: -38px; top: -20px; width: 40px; height: 40px; }
@@ -1979,8 +1982,9 @@ function renderChoice(w, note, furigana) {
     info.replaceChildren(el("span", { lang: "ja" }, linkedWord(w, false), " ", w.kana));
     announce();
   };
-  const grid = el("div", { class: "choices", lang: "ja" }, options.map(o => {
-    const node = el("button", { class: "choice", onclick: () => pick(o, node) }, furigana ? withFurigana(o.word, o.sound, t => t) : o.word);
+  const grid = el("div", { class: "choices", lang: "ja" }, options.map((o, i) => {
+    const node = el("button", { class: "choice", ariaKeyShortcuts: String(i + 1), onclick: () => pick(o, node) },
+      el("kbd", { ariaHidden: "true" }, String(i + 1)), furigana ? withFurigana(o.word, o.sound, t => t) : o.word);
     return node;
   }));
   const info = el("div", { class: "note" }, note);
@@ -1990,7 +1994,9 @@ function renderChoice(w, note, furigana) {
     const i = "1234".indexOf(e.key);
     if (i < 0 || i >= options.length) return false;
     pick(options[i], grid.children[i]);
+    if (e.ctrlKey) grade(w, options[i] === w ? 3 : 1);   /* Ctrl+1–4 chooses and goes on; 1–4 shows the answer */
   };
+  keys.ctrlDigits = true;
   touch = { down: stepDown, up: stepUp, right: goBack, pull: () => pullTarget(false) };
   if (rung && easierStage(rung.stage) !== null) buttons.append(stay(action("easier", "↓", stepDown)));
   app.append(card(el("div", { class: "hero en" }, w.gloss), el("div", { class: "answer" }, grid), buttons, info));
@@ -3281,6 +3287,8 @@ document.addEventListener("keyup", e => { if (e.key === "Shift") holdShift(false
 addEventListener("blur", () => holdShift(false));
 document.addEventListener("keydown", e => {
   if (e.key === "Shift") holdShift(true);
+  const ctrlDigit = e.ctrlKey && !e.metaKey && !e.altKey && /^[1-4]$/.test(e.key) && keys && keys.ctrlDigits;
+  if (ctrlDigit && keys(e) !== false) { e.preventDefault(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey || (practiceDialog && practiceDialog.open) || document.getElementById("sheet").open) return;
   const typing = e.target.tagName === "INPUT";
   if (e.key === "Escape" && !document.getElementById("explain").hidden) { e.preventDefault(); return closeExplain(); }
