@@ -519,7 +519,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
 .wk .h span { color: var(--dim); font-size: .95rem; }
 .wk .h span.due { color: var(--accent); }
 .wk .peek { font-family: var(--ja); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wk .acts { display: flex; gap: 22px; }
+.wk .acts { display: flex; flex-wrap: wrap; gap: 4px 22px; }
 .wk .acts button { min-height: 36px; border-bottom: 1px solid var(--line); }
 .wk .acts button:hover { border-color: var(--ink); }
 .trouble .row { grid-template-columns: minmax(4.5em, 1fr) 2fr auto; }
@@ -565,7 +565,7 @@ body.session main { touch-action: none; }   /* the card's own gestures, never a 
   <div class="line"><span>Read answers aloud</span><span><button id="voiceBtn"></button> · <button id="speakerBtn" title="AivisSpeech voice (v)" hidden></button> <button id="speedBtnTts" title="Speech speed (- slower, = faster, click to reset)"></button></span></div>
   <div class="line"><span>Buttons on cards</span><button id="zenBtn"></button></div>
   <div class="line"><span>Theme</span><button id="themeBtn"></button></div>
-  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">2d13e3d</span></div>
+  <div class="foot"><button id="syncBtn" title="Sync to GitHub (y; Y for settings)">sync</button><span id="build" title="Build of this page">213eb02</span></div>
 </dialog>
 <div id="explain" hidden></div>
 <div id="toast" role="status" hidden></div>
@@ -1385,7 +1385,11 @@ function mainMode() {
   const untouched = w && !w.ready && !w.ids.length && !w.skipped;
   if (!w || over || (untouched && w.start !== today)) {
     if (w && w.ids.length) S.weeks.push({ start: w.start, ids: w.ids });
-    S.week = { start: today, ids: [], ready: false, madeOn: null, skipped: 0 };
+    /* A week marked to repeat comes back as the next one, its stages from the first, instead of a new diagnostic. */
+    S.week = over && w.repeat && w.ids.length
+      ? { start: today, ids: w.ids.slice(), ready: true, madeOn: addDays(today, -1), skipped: 0, round: (w.round || 1) + 1 }
+      : { start: today, ids: [], ready: false, madeOn: null, skipped: 0 };
+    if (S.week.ready) S.day = null;
     undo = null;
     save();
   }
@@ -1431,6 +1435,10 @@ const fitAll = () => app.querySelectorAll(".pane .hero").forEach(fitLine);
 addEventListener("resize", fitAll);
 document.fonts.addEventListener("loadingdone", fitAll);
 let sessionMode = null;   /* what the visible card belongs to: "review", "srs" or "practice" */
+/* The day's cards (no hash: the diagnostic or this week's words, then the spaced reviews), or the
+   spaced reviews on their own (#srs), whatever the week's words still need today. */
+const onCards = () => !location.hash || location.hash === "#srs";
+const srsLeft = () => S.srsDay ? S.srsDay.queue.length + S.srsDay.missed.length : 0;
 function render() {
   renderedOn = currentDay();
   shownAt = Date.now();
@@ -1450,16 +1458,17 @@ function render() {
   const wantMemory = location.hash === "#memory", wantToday = location.hash === "#today", wantWords = location.hash === "#words";
   const place = wantToday || wantWords || wantMemory;
   document.body.classList.toggle("place", place);
-  document.body.classList.toggle("session", !location.hash || wantPractice || wantListen);
+  const wantSrs = location.hash === "#srs";
+  document.body.classList.toggle("session", onCards() || wantPractice || wantListen);
   document.getElementById("pull").hidden = true;
   renderDock(wantToday ? "today" : wantWords ? "words" : wantMemory ? "memory" : wantList ? "words" : null);
   document.body.classList.toggle("listing", wantList || wantListen || wantPractice || wantMemory);
   document.body.classList.toggle("weekList", wantList || wantMemory);
-  const mode = mainMode();
+  const daily = mainMode(), mode = wantSrs ? (srsLeft() ? "srs" : "done") : daily;
   updateCount(mode);
   app.replaceChildren();
   sessionMode = wantPractice && S.practice ? "practice" : mode;
-  if (wantToday) return renderToday(mode);
+  if (wantToday) return renderToday(daily);
   if (wantWords) return renderWords();
   if (wantList) return renderWeek();
   if (wantMemory) return renderMemory();
@@ -2039,7 +2048,7 @@ function renderType(w, note) {
 
 /* ---------- done ---------- */
 function renderDone() {
-  if (!location.hash) { location.replace("#today"); return; }   /* the day's cards are done: back to Today */
+  if (onCards()) { location.replace("#today"); return; }   /* the day's cards are done: back to Today */
   const waiting = S.week.ready ? backlogWaiting().length : 0;
   app.append(card([
     el("div", { class: "hero", lang: "ja" }, "お疲れ様"),
@@ -2146,6 +2155,14 @@ function startOver() {
   save();
   location.hash = "#today";
 }
+/* This week's words again next week, from the first stage, instead of a new diagnostic. */
+function toggleRepeat() {
+  S.week.repeat = !S.week.repeat;
+  S.week.repeatAt = Date.now();
+  save();
+  render();
+}
+const weekRound = week => week.round > 1 ? " (" + (week.round === 2 ? "second" : week.round === 3 ? "third" : "round " + week.round) + " time)" : "";
 /* Make a past week's words this week's again, reviewing from the first stage today. */
 function restartWeek(week) {
   const moving = S.week.ids.length ? " This week's words move to history." : "";
@@ -2189,7 +2206,7 @@ function renderWeek() {
     el("a", { class: "memlink", href: "#memory" }, "Memory · " + (due ? due + " to review today" : "nothing due today") + " →"),
     el("div", { class: "weeknav" },
       el("button", { ariaLabel: "Previous week", disabled: index <= 0, onclick: () => stepWeek(-1) }, "←"),
-      el("h1", null, !week ? "No words yet" : week === S.week ? "This week" : "Week of " + shortDate(week.start)),
+      el("h1", null, !week ? "No words yet" : (week === S.week ? "This week" : "Week of " + shortDate(week.start)) + weekRound(week)),
       el("button", { ariaLabel: "Next week", disabled: index >= weeks.length - 1, onclick: () => stepWeek(1) }, "→"),
       week ? el("button", { class: "prac", title: "Practice these words in any format; the daily review is untouched",
         onclick: () => openPractice({ source: "week", week: week.start }) }, "Practice") : null,
@@ -2422,20 +2439,21 @@ function renderToday(mode) {
   else if (d) {
     const left = d.queue.length + d.missed.length;
     rows.push(row("This week's words", n(left ? String(left) : "done ✓"),
-      left ? "Day " + (stage + 1) + " of " + STAGES.length + " · starting with " + RUNG_NAMES[stage] : w.ids.length + " words" + (d.round > 1 ? " · some needed a second pass" : ""),
+      (left ? "Day " + (stage + 1) + " of " + STAGES.length + " · starting with " + RUNG_NAMES[stage] : w.ids.length + " words" + (d.round > 1 ? " · some needed a second pass" : ""))
+        + (w.repeat ? " · repeats next week" : ""),
       d.cleared.length, w.ids.length, left ? "go" : "done", left ? startCards : null));
   }
-  const srsLeft = r ? r.queue.length + r.missed.length : 0;
-  if (r && r.total) rows.push(row("Spaced reviews", n(srsLeft ? String(srsLeft) : "done ✓", srsLeft ? "due" : ""),
-    srsLeft ? "Words from earlier weeks, in the hardest format you're likely to know" : r.total + " reviewed",
-    r.cleared.length, r.total, "srs " + (srsLeft ? "go" : "done"), srsLeft && mode === "srs" ? startCards : null));
+  const reviewsLeft = srsLeft();
+  if (r && r.total) rows.push(row("Spaced reviews", n(reviewsLeft ? String(reviewsLeft) : "done ✓", reviewsLeft ? "due" : ""),
+    reviewsLeft ? "Words from earlier weeks, in the hardest format you're likely to know" + (mode === "srs" ? "" : " · start them now, on their own") : r.total + " reviewed",
+    r.cleared.length, r.total, "srs " + (reviewsLeft ? "go" : "done"), reviewsLeft ? () => go(mode === "srs" ? "" : "#srs") : null));
   else rows.push(row("Spaced reviews", n("none"), "Nothing due today", 0, 0, "done"));
   const waiting = w.ready ? backlogWaiting().length : 0;
   const cardsLeft = mode === "diag" || mode === "review" || mode === "srs";
   const week = weekList().pop();
   rows.push(row("Listen", el("span", { class: "n", lang: "ja" }, "聞く"),
     week ? LISTEN_SIZE + " sentences with this week's words, by ear first" : "No words to listen to yet", 0, 0, "go", week ? () => { listenIds = null; go("#listen"); } : null));
-  const minutes = Math.max(1, Math.round(((d ? d.queue.length + d.missed.length : 0) + srsLeft) * 12 / 60));
+  const minutes = Math.max(1, Math.round(((d ? d.queue.length + d.missed.length : 0) + reviewsLeft) * 12 / 60));
   const startLabel = mode === "diag" ? (w.ids.length || w.skipped ? "Continue picking" : "Pick this week's words")
     : cardsLeft ? ((d && d.cleared.length) || (r && r.cleared.length) ? "Continue" : "Start") + " · about " + minutes + " min"
     : "Listen · " + LISTEN_SIZE + " sentences";
@@ -2467,18 +2485,24 @@ function renderWords() {
       if (week === S.week) {
         const stage = week.ready ? daysBetween(week.madeOn || week.start, today) : 0;
         status = !week.ready ? "being picked" : stage < 1 ? "stages start tomorrow" : "day " + Math.min(stage, STAGES.length) + " of " + STAGES.length;
+        if (week.repeat) status += " · repeats next week";
+      } else if (ids.every(id => S.week.ids.includes(id))) {
+        status = "repeating this week";
       } else {
-        const days = ids.map(id => dueDayOf(wordKey(id))).filter(Boolean).sort();
+        const days = ids.filter(id => !S.week.ids.includes(id)).map(id => dueDayOf(wordKey(id))).filter(Boolean).sort();
         const due = days.filter(x => x <= today).length;
         if (due) { status = due + " due today"; cls = "due"; }
         else status = days.length ? "next due " + new Date(days[0] + "T12:00").toLocaleDateString("en-US", { weekday: "short", month: daysBetween(today, days[0]) > 6 ? "short" : undefined, day: daysBetween(today, days[0]) > 6 ? "numeric" : undefined }) : "";
       }
       body.push(el("div", { class: "wk" },
-        el("div", { class: "h" }, el("b", null, week === S.week ? "This week" : "Week of " + shortDate(week.start)), el("span", { class: cls }, ids.length + " words" + (status ? " · " + status : ""))),
+        el("div", { class: "h" }, el("b", null, (week === S.week ? "This week" : "Week of " + shortDate(week.start)) + weekRound(week)), el("span", { class: cls }, ids.length + " words" + (status ? " · " + status : ""))),
         el("div", { class: "peek", lang: "ja" }, ids.slice(0, 9).map(id => BY_ID.get(id).word).join(" · ")),
         el("div", { class: "acts" },
           el("button", { onclick: () => openPractice({ source: "week", week: week.start }) }, "Practice"),
           el("button", { onclick: () => { listenIds = ids; go("#listen"); } }, "Listen"),
+          week === S.week && week.ready ? el("button", { ariaPressed: String(!!week.repeat),
+            title: week.repeat ? "Next week starts a new diagnostic instead" : "Next week, these words again from the first stage instead of a new diagnostic",
+            onclick: toggleRepeat }, week.repeat ? "Repeats next week ✓" : "Repeat next week") : null,
           el("button", { onclick: () => { pendingWeek = index === weeks.length - 1 ? null : index; go("#week"); } }, "All " + ids.length + " ›"))));
     });
     if (!weeks.length) body.push(el("p", { class: "empty" }, "No words yet: pick this week's words on Today."));
@@ -3083,6 +3107,10 @@ function mergeStates(a, b) {
   m.week = weeks.length === 2 && weeks[0].start === weeks[1].start
     ? (weekProgress(weeks[0]) > weekProgress(weeks[1]) ? weeks[0] : weeks[1])
     : weeks.sort(byStart).pop() || null;
+  if (m.week) {   /* whether it repeats next week: the choice made last, on either device */
+    const set = weeks.filter(w => w.start === m.week.start && w.repeatAt).sort((x, y) => x.repeatAt - y.repeatAt).pop();
+    if (set) m.week = { ...m.week, repeat: set.repeat, repeatAt: set.repeatAt };
+  }
   const past = new Map();
   for (const w of [...(older.weeks || []), ...(newer.weeks || []), ...weeks])
     if (w && w.ids.length && (!m.week || w.start !== m.week.start)) past.set(w.start, { start: w.start, ids: w.ids });
@@ -3296,9 +3324,9 @@ document.addEventListener("keydown", e => {
     e.preventDefault();
     return e.key === "e" ? explain() : explainGoogle();
   }
-  if (e.key === "Escape" && (!location.hash || location.hash === "#practice")) { e.preventDefault(); location.hash = "#today"; return; }
+  if (e.key === "Escape" && (onCards() || location.hash === "#practice")) { e.preventDefault(); location.hash = "#today"; return; }
   if (keys && (!typing || e.target.readOnly) && keys(e) !== false) { e.preventDefault(); return; }
-  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !location.hash
+  if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && onCards()
       && (!typing || e.target.readOnly || !e.target.value)) {
     e.preventDefault();
     return e.key === "ArrowLeft" && peek === null ? goBack() : stepHistory(e.key === "ArrowLeft" ? -1 : 1);
@@ -3319,7 +3347,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === ".") openSheet();
   else if (e.key === "p") openPractice();
   else if (e.key === "m") location.hash = "#memory";
-  else if (e.key === "u" && lastGrade && (!location.hash || location.hash === "#practice")) undoGrade();
+  else if (e.key === "u" && lastGrade && (onCards() || location.hash === "#practice")) undoGrade();
   else if (e.key === "v") cycleSpeaker();
   else if (e.key === "-") setSpeed(speechSpeed() - 0.1);
   else if (e.key === "=" || e.key === "+") setSpeed(speechSpeed() + 0.1);
@@ -3335,7 +3363,7 @@ addEventListener("hashchange", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (syncCfg && (document.visibilityState === "visible" || isDirty())) syncNow();   /* pull on return, push on leave */
-  if (document.visibilityState !== "visible" || (location.hash && location.hash !== "#today")) return;
+  if (document.visibilityState !== "visible" || (!onCards() && location.hash !== "#today")) return;
   if (renderedOn !== currentDay()) render();
 });
 /* The card's zones sit between the header and the navbar, whatever their height. */
